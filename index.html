@@ -231,6 +231,15 @@
             .glass-card, .glass-card-sm { background: none !important; border: 1px solid #ccc !important; box-shadow: none !important; color: black !important; }
             .scorecard-watermark { display: none !important; }
         }
+        /* Hide number input up/down spinner arrows for clean mobile data entry */
+        input[type="number"]::-webkit-inner-spin-button,
+        input[type="number"]::-webkit-outer-spin-button {
+            -webkit-appearance: none;
+            margin: 0;
+        }
+        input[type="number"] {
+            -moz-appearance: textfield;
+        }
     </style>
 </head>
 <body class="p-2 sm:p-4 md:p-5 custom-scrollbar">
@@ -2531,38 +2540,61 @@
                 delete rec._overallBiggestCm;
             });
 
-            // Format Mystery Pairs if generated
+          // Format Mystery Pairs if generated (Highest Combined Length, Silent Roll-Down for Joe Average)
             let secretPairs = {
-                description: "Target Length calculated for wildcard mystery pairing.",
-                targetLength: "0cm",
+                description: "Random Top-Half vs. Bottom-Half Mystery Pairs ranked by highest 2-day combined length.",
                 winners: [],
                 otherPairs: []
             };
 
             if (Array.isArray(appState.mysteryPairs) && appState.mysteryPairs.length > 0) {
-                const targetVal = appState.mysteryTargetLength || 0;
+                const d1FieldAvg = MysteryPairsModule.calculateFieldAverage("day1");
+                const d2FieldAvg = MysteryPairsModule.calculateFieldAverage("day2");
+                const fieldAvgTotal = d1FieldAvg + d2FieldAvg;
+
                 const formattedPairs = appState.mysteryPairs.map(pair => {
                     const a1 = appState.anglers.find(x => x.id === pair.angler1Id);
-                    const a2 = appState.anglers.find(x => x.id === pair.angler2Id);
                     const rec1 = anglerRecords.find(r => r.anglerName === (a1 ? a1.name : ""));
-                    const rec2 = anglerRecords.find(r => r.anglerName === (a2 ? a2.name : ""));
-                    const combined = ((rec1 ? rec1.totals.cumulativeLengthCm : 0) + (rec2 ? rec2.totals.cumulativeLengthCm : 0));
-                    const diffVal = Math.abs(combined - targetVal);
+                    const a1Total = rec1 ? rec1.totals.cumulativeLengthCm : 0;
+
+                    let angler2Name = "—";
+                    let a2Total = 0;
+
+                    if (pair.isGhost) {
+                        angler2Name = "Joe Average";
+                        a2Total = fieldAvgTotal;
+                    } else {
+                        const a2 = appState.anglers.find(x => x.id === pair.angler2Id);
+                        const rec2 = anglerRecords.find(r => r.anglerName === (a2 ? a2.name : ""));
+                        angler2Name = a2 ? a2.name : "—";
+                        a2Total = rec2 ? rec2.totals.cumulativeLengthCm : 0;
+                    }
+
+                    const combined = Math.round((a1Total + a2Total) * 10) / 10;
                     return {
                         angler1: a1 ? a1.name : "—",
-                        angler2: a2 ? a2.name : "—",
+                        angler2: angler2Name,
                         combinedLength: `${combined}cm`,
-                        diff: `${diffVal}cm`,
-                        _diffNum: diffVal
+                        _combinedNum: combined,
+                        _isGhost: !!pair.isGhost
                     };
-                }).sort((a, b) => a._diffNum - b._diffNum);
+                }).sort((a, b) => b._combinedNum - a._combinedNum);
 
-                formattedPairs.forEach(p => delete p._diffNum);
+                // Silently exclude Joe Average (odd-angler field average) from top 3 prize winners
+                const eligibleForPrizes = formattedPairs.filter(p => !p._isGhost);
+                const topThreeWinners = eligibleForPrizes.slice(0, 3);
+                const winnerSet = new Set(topThreeWinners);
+                const remainingPairs = formattedPairs.filter(p => !winnerSet.has(p));
+
+                formattedPairs.forEach(p => {
+                    delete p._combinedNum;
+                    delete p._isGhost;
+                });
+
                 secretPairs = {
-                    description: "Target Length calculated for wildcard mystery pairing.",
-                    targetLength: `${targetVal}cm`,
-                    winners: formattedPairs.slice(0, 3),
-                    otherPairs: formattedPairs.slice(3)
+                    description: "Random Top-Half vs. Bottom-Half Mystery Pairs ranked by highest 2-day combined length.",
+                    winners: topThreeWinners,
+                    otherPairs: remainingPairs
                 };
             }
 
@@ -2810,9 +2842,9 @@
                         <td class="py-1.5 px-4 text-center"><span class="glass-pill text-white font-mono-tabular font-black px-3 py-0.5 text-sm border border-slate-600 shadow-sm">${peg}</span></td>
                         <td class="py-1.5 px-4 font-black uppercase tracking-wider text-white font-heading text-base leading-tight">${(a.name || '').toUpperCase() || '<em class="text-slate-400 lowercase italic">unnamed</em>'}</td>
                         <td class="py-1.5 px-4 text-xs sm:text-sm text-slate-300 font-bold uppercase tracking-wider font-heading leading-tight">${team ? team.name.toUpperCase() : 'INDIVIDUAL'}</td>
-                        <td class="py-1.5 px-4 text-center"><input type="number" step="0.1" min="0" value="${score.totalMetric}" onchange="updateScoreField('${a.id}', 'totalMetric', this.value)" class="w-32 bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1 text-white font-mono-tabular font-black text-sm text-center focus:outline-none focus:border-pixelBlue" placeholder="0"></td>
-                        <td class="py-1.5 px-4 text-center"><input type="number" min="0" value="${score.fishCount}" onchange="updateScoreField('${a.id}', 'fishCount', this.value)" class="w-28 bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1 text-white font-mono-tabular font-black text-sm text-center focus:outline-none focus:border-pixelBlue" placeholder="0"></td>
-                        <td class="py-1.5 px-4 text-center"><input type="number" step="0.1" min="0" value="${score.bestFish}" onchange="updateScoreField('${a.id}', 'bestFish', this.value)" class="w-28 bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1 text-white font-mono-tabular font-black text-sm text-center focus:outline-none focus:border-pixelBlue" placeholder="0"></td>
+                        <td class="py-1.5 px-4 text-center"><input type="number" inputmode="decimal" step="0.1" min="0" value="${score.totalMetric === 0 ? '' : score.totalMetric}" onfocus="this.select()" onchange="updateScoreField('${a.id}', 'totalMetric', this.value)" class="w-32 bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1 text-white font-mono-tabular font-black text-sm text-center focus:outline-none focus:border-pixelBlue" placeholder="0"></td>
+                        <td class="py-1.5 px-4 text-center"><input type="number" inputmode="numeric" min="0" value="${score.fishCount === 0 ? '' : score.fishCount}" onfocus="this.select()" onchange="updateScoreField('${a.id}', 'fishCount', this.value)" class="w-28 bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1 text-white font-mono-tabular font-black text-sm text-center focus:outline-none focus:border-pixelBlue" placeholder="0"></td>
+                        <td class="py-1.5 px-4 text-center"><input type="number" inputmode="decimal" step="0.1" min="0" value="${score.bestFish === 0 ? '' : score.bestFish}" onfocus="this.select()" onchange="updateScoreField('${a.id}', 'bestFish', this.value)" class="w-28 bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1 text-white font-mono-tabular font-black text-sm text-center focus:outline-none focus:border-pixelBlue" placeholder="0"></td>
                     </tr>
                 `;
             }).join('');
@@ -3292,7 +3324,7 @@ function renderStackedZoneResults(day, containerId) {
                 return 0;
             },
 
-            generatePairs: function() {
+          generatePairs: function() {
                 let optIns = this.getOptInList();
                 let eligibleAnglers = (appState.anglers || []).filter(a => optIns[a.id] === true);
 
@@ -3301,7 +3333,8 @@ function renderStackedZoneResults(day, containerId) {
                     return;
                 }
 
-                let ranked = eligibleAnglers.map(a => {
+                // Rank all opted-in anglers strictly by Day 1 total length (cm)
+                let ranked = eligibleAnglers.map((a, idx) => {
                     return {
                         id: a.id,
                         name: a.name,
@@ -3310,62 +3343,55 @@ function renderStackedZoneResults(day, containerId) {
                 });
 
                 ranked.sort((a, b) => b.d1Length - a.d1Length);
+                ranked.forEach((item, idx) => {
+                    item.d1Rank = idx + 1;
+                });
+
+                let total = ranked.length;
+                let half = Math.floor(total / 2);
+                let isOdd = total % 2 !== 0;
+
+                // Split into Top Half and Bottom Half (excluding exact middle angler if odd)
+                let topHalf = ranked.slice(0, half);
+                let bottomHalf = ranked.slice(total - half);
+
+                // Randomly shuffle Bottom Half (Fisher-Yates shuffle)
+                for (let i = bottomHalf.length - 1; i > 0; i--) {
+                    const j = Math.floor(Math.random() * (i + 1));
+                    [bottomHalf[i], bottomHalf[j]] = [bottomHalf[j], bottomHalf[i]];
+                }
 
                 let pairs = [];
-                let total = ranked.length;
-                let isOdd = total % 2 !== 0;
                 let pairIndex = 1;
 
+                for (let i = 0; i < half; i++) {
+                    let high = topHalf[i];
+                    let low = bottomHalf[i];
+                    pairs.push({
+                        id: "mp_pair_" + pairIndex++,
+                        angler1Id: high.id,
+                        angler1Name: high.name,
+                        angler1Rank: high.d1Rank,
+                        angler2Id: low.id,
+                        angler2Name: low.name,
+                        angler2Rank: low.d1Rank,
+                        isGhost: false
+                    });
+                }
+
+                // If odd number of anglers, pair the exact middle angler with Joe Average (Field Avg)
                 if (isOdd) {
-                    let midIdx = Math.floor(total / 2);
-                    let midAngler = ranked[midIdx];
-
-                    let left = 0;
-                    let right = total - 1;
-
-                    while (left < right) {
-                        if (left === midIdx) { left++; continue; }
-                        if (right === midIdx) { right--; continue; }
-
-                        pairs.push({
-                            id: "mp_pair_" + pairIndex++,
-                            angler1Id: ranked[left].id,
-                            angler1Name: ranked[left].name,
-                            angler1Rank: left + 1,
-                            angler2Id: ranked[right].id,
-                            angler2Name: ranked[right].name,
-                            angler2Rank: right + 1,
-                            isGhost: false
-                        });
-                        left++;
-                        right--;
-                    }
-
+                    let midAngler = ranked[half];
                     pairs.push({
                         id: "mp_pair_" + pairIndex++,
                         angler1Id: midAngler.id,
                         angler1Name: midAngler.name,
-                        angler1Rank: midIdx + 1,
+                        angler1Rank: midAngler.d1Rank,
                         angler2Id: "GHOST_PARTNER",
-                        angler2Name: "Ghost Partner (Field Avg)",
+                        angler2Name: "Joe Average",
                         angler2Rank: "N/A",
                         isGhost: true
                     });
-                } else {
-                    for (let i = 0; i < total / 2; i++) {
-                        let high = ranked[i];
-                        let low = ranked[total - 1 - i];
-                        pairs.push({
-                            id: "mp_pair_" + pairIndex++,
-                            angler1Id: high.id,
-                            angler1Name: high.name,
-                            angler1Rank: i + 1,
-                            angler2Id: low.id,
-                            angler2Name: low.name,
-                            angler2Rank: total - i,
-                            isGhost: false
-                        });
-                    }
                 }
 
                 appState.mysteryPairs = pairs;
@@ -3401,8 +3427,8 @@ function renderStackedZoneResults(day, containerId) {
                 if (!tbody) return;
                 tbody.innerHTML = "";
 
-                if (!appState.mysteryPairs || appState.mysteryPairs.length === 0) {
-                    tbody.innerHTML = `<tr><td colspan="7" class="text-center p-4 text-slate-400">No Mystery Pairs generated yet.</td></tr>`;
+               if (!appState.mysteryPairs || appState.mysteryPairs.length === 0) {
+                    tbody.innerHTML = `<tr><td colspan="6" class="text-center p-4 text-slate-400">No Mystery Pairs generated yet.</td></tr>`;
                     return;
                 }
 
@@ -3439,20 +3465,16 @@ function renderStackedZoneResults(day, containerId) {
                 computed.sort((a, b) => b.combined - a.combined);
 
                 computed.forEach((item, idx) => {
+                    const displayAngler2 = item.isGhost ? "Joe Average" : item.angler2Name;
                     const tr = document.createElement("tr");
                     tr.className = "font-mono-tabular text-sm";
                     tr.innerHTML = `
                         <td class="p-3.5 font-bold text-pixelGold">#${idx + 1}</td>
                         <td class="p-3.5 font-bold font-heading uppercase text-white">${item.angler1Name} <span class="text-xs text-slate-400">(Rank ${item.angler1Rank})</span></td>
-                        <td class="p-3.5 font-bold font-heading uppercase text-white">${item.angler2Name} ${item.isGhost ? '' : `<span class="text-xs text-slate-400">(Rank ${item.angler2Rank})</span>`}</td>
+                        <td class="p-3.5 font-bold font-heading uppercase text-white">${displayAngler2} ${item.isGhost ? `<span class="text-xs text-slate-400">(Match Avg)</span>` : `<span class="text-xs text-slate-400">(Rank ${item.angler2Rank})</span>`}</td>
                         <td class="p-3.5 text-white">${item.d1Total} cm</td>
                         <td class="p-3.5 text-white">${item.d2Total} cm</td>
                         <td class="p-3.5 font-black text-pixelEmerald">${item.combined} cm</td>
-                        <td class="p-3.5">
-                            ${item.isGhost 
-                                ? `<span class="px-2.5 py-1 bg-amber-500/20 text-amber-300 rounded text-xs font-semibold" title="Contains Ghost Partner">Roll-Down Guard</span>` 
-                                : `<span class="px-2.5 py-1 bg-emerald-500/20 text-emerald-300 rounded text-xs font-semibold">Eligible</span>`}
-                        </td>
                     `;
                     tbody.appendChild(tr);
                 });
