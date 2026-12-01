@@ -3470,8 +3470,8 @@ function renderStackedZoneResults(day, containerId) {
                     tr.className = "font-mono-tabular text-sm";
                     tr.innerHTML = `
                         <td class="p-3.5 font-bold text-pixelGold">#${idx + 1}</td>
-                        <td class="p-3.5 font-bold font-heading uppercase text-white">${item.angler1Name} <span class="text-xs text-slate-400">(Rank ${item.angler1Rank})</span></td>
-                        <td class="p-3.5 font-bold font-heading uppercase text-white">${displayAngler2} ${item.isGhost ? `<span class="text-xs text-slate-400">(Match Avg)</span>` : `<span class="text-xs text-slate-400">(Rank ${item.angler2Rank})</span>`}</td>
+                        <td class="p-3.5 font-bold font-heading uppercase text-white">${item.angler1Name}</td>
+                        <td class="p-3.5 font-bold font-heading uppercase text-white">${displayAngler2} ${item.isGhost ? `<span class="text-xs text-slate-400">(Match Avg)</span>` : ''}</td>
                         <td class="p-3.5 text-white">${item.d1Total} cm</td>
                         <td class="p-3.5 text-white">${item.d2Total} cm</td>
                         <td class="p-3.5 font-black text-pixelEmerald">${item.combined} cm</td>
