@@ -766,7 +766,6 @@
                                     <th class="p-3.5">Day 1 Total</th>
                                     <th class="p-3.5">Day 2 Total</th>
                                     <th class="p-3.5">Combined Total</th>
-                                    <th class="p-3.5">Status</th>
                                 </tr>
                             </thead>
                             <tbody id="mp-leaderboard-body"></tbody>
@@ -1452,6 +1451,16 @@
             };
         }
 
+        function getOppositeHalfZones(zone) {
+            // Group A (Red / Yellow) <-> Group B (Green / Blue)
+            if (zone === 'Red' || zone === 'Yellow') return ['Green', 'Blue'];
+            return ['Red', 'Yellow'];
+        }
+
+        function isOppositeHalfPair(zone1, zone2) {
+            return getOppositeHalfZones(zone1).includes(zone2);
+        }
+
         function generateSingleDrawAttempt() {
             const N = appState.anglers.length;
             const bounds = getZoneBoundsForN(N > 0 ? N : 28);
@@ -1466,16 +1475,16 @@
             const reqPegsD1 = appState.config.mobilityRequired ? parsePegList(appState.config.accessPegsD1) : [];
             const reqPegsD2 = appState.config.mobilityRequired ? parsePegList(appState.config.accessPegsD2) : [];
 
-            const jumpMapPrimaryD2 = { 'Red': 'Green', 'Yellow': 'Blue', 'Green': 'Red', 'Blue': 'Yellow' };
+            // TIER 1: Place all [A] Mobility anglers FIRST, strictly honoring access pegs,
+            // team zone separation, and opposite-half rotation (Red/Yellow <-> Green/Blue)
             const mobAnglers = appState.anglers.filter(a => a.mobility).sort(() => Math.random() - 0.5);
 
-            // 1. Place all [A] Mobility anglers first, strictly honoring access pegs & team zone separation
             for (let a of mobAnglers) {
                 if (day1Draw.some(d => d.anglerId === a.id)) continue;
 
                 let d1TeamLockedZones = day1Draw.filter(d => teamHasMember(a.teamId, d.anglerId)).map(d => d.zone);
                 let validD1Pegs = reqPegsD1.filter(p => openPegsD1.includes(p) && !d1TeamLockedZones.includes(bounds.getZoneForPeg(p)));
-                if (validD1Pegs.length === 0) return null; // Dead-end in this shuffle; retry Monte Carlo attempt
+                if (validD1Pegs.length === 0) return null; // Retry Monte Carlo attempt
 
                 let p1 = validD1Pegs[Math.floor(Math.random() * validD1Pegs.length)];
                 let z1 = bounds.getZoneForPeg(p1);
@@ -1485,23 +1494,39 @@
 
                 if (appState.config.duration === 2) {
                     let d2TeamLockedZones = day2Draw.filter(d => teamHasMember(a.teamId, d.anglerId)).map(d => d.zone);
-                    // First try a different zone on Day 2 that isn't locked by a teammate
-                    let validD2Pegs = reqPegsD2.filter(p => openPegsD2.includes(p) && !d2TeamLockedZones.includes(bounds.getZoneForPeg(p)) && bounds.getZoneForPeg(p) !== z1);
+                    let oppositeZones = getOppositeHalfZones(z1);
 
-                    // If none available, allow repeating z1 on Day 2 (on a different peg) so teammates still stay separated
-                    if (validD2Pegs.length === 0) {
-                        validD2Pegs = reqPegsD2.filter(p => openPegsD2.includes(p) && !d2TeamLockedZones.includes(bounds.getZoneForPeg(p)) && String(p) !== String(p1));
+                    // Strictly require opposite half (Red/Yellow <-> Green/Blue) and no teammate collision
+                    let validD2Pegs = reqPegsD2.filter(p => {
+                        let z2Candidate = bounds.getZoneForPeg(p);
+                        return openPegsD2.includes(p) &&
+                               !d2TeamLockedZones.includes(z2Candidate) &&
+                               oppositeZones.includes(z2Candidate);
+                    });
+
+                    // Only if this angler is a SOLO [A] angler and no opposite-half access peg exists, allow same-half fallback
+                    if (validD2Pegs.length === 0 && a.teamId === null) {
+                        validD2Pegs = reqPegsD2.filter(p => {
+                            let z2Candidate = bounds.getZoneForPeg(p);
+                            return openPegsD2.includes(p) &&
+                                   z2Candidate !== z1 &&
+                                   String(p) !== String(p1);
+                        });
+                        if (validD2Pegs.length === 0) {
+                            validD2Pegs = reqPegsD2.filter(p => openPegsD2.includes(p) && String(p) !== String(p1));
+                        }
                     }
-                    if (validD2Pegs.length === 0) return null; // Dead-end; retry Monte Carlo attempt
+
+                    if (validD2Pegs.length === 0) return null; // Retry Monte Carlo attempt
 
                     let p2 = validD2Pegs[Math.floor(Math.random() * validD2Pegs.length)];
                     let z2 = bounds.getZoneForPeg(p2);
 
-                    if (z2 === z1) {
+                    if (!isOppositeHalfPair(z1, z2)) {
                         drawNotes.push({
                             anglerId: a.id,
                             day: 2,
-                            reason: `Day 2 Peg ${p2} (${z2}): Repeated ${z2} Zone (different peg) to keep [A] mobility allocation valid without placing teammates in the same zone.`
+                            reason: `Day 2 Peg ${p2} (${z2}): Assigned same beach half (${z1} -> ${z2}) to honor [A] mobility access pegs without affecting team rotations.`
                         });
                     }
 
@@ -1510,8 +1535,15 @@
                 }
             }
 
-            // 2. Place remaining non-mobility teammates across remaining team zones
-            appState.teams.forEach(team => {
+            // TIER 2: Place remaining Team Anglers SECOND (largest teams first),
+            // enforcing strict same-day team separation AND Red/Yellow <-> Green/Blue rotation
+            const sortedTeams = [...appState.teams].sort((a, b) => {
+                const countA = appState.anglers.filter(x => x.teamId === a.id).length;
+                const countB = appState.anglers.filter(x => x.teamId === b.id).length;
+                return countB - countA;
+            });
+
+            sortedTeams.forEach(team => {
                 const members = appState.anglers.filter(a => a.teamId === team.id);
                 let unassigned = members.filter(m => !day1Draw.some(d => d.anglerId === m.id));
 
@@ -1531,30 +1563,17 @@
 
                         if (appState.config.duration === 2) {
                             let d2Locked = day2Draw.filter(d => teamHasMember(team.id, d.anglerId)).map(d => d.zone);
-                            let availZonesD2 = ZONE_COLORS.filter(z => !d2Locked.includes(z));
-                            let preferredD2 = jumpMapPrimaryD2[zD1];
+                            let oppositeZones = getOppositeHalfZones(zD1).sort(() => Math.random() - 0.5);
+                            let validOppositeD2 = oppositeZones.filter(z => !d2Locked.includes(z));
 
-                            let targetZD2;
-                            if (availZonesD2.includes(preferredD2)) {
-                                targetZD2 = preferredD2;
-                            } else {
-                                let diffZones = availZonesD2.filter(z => z !== zD1);
-                                targetZD2 = diffZones.length > 0 ? diffZones[Math.floor(Math.random() * diffZones.length)] : availZonesD2[0];
-                            }
-
+                            // Team members MUST cross halves (Red/Yellow <-> Green/Blue) and never share a zone
+                            let targetZD2 = validOppositeD2[0];
                             if (!targetZD2) return;
+
                             let openInZD2 = openPegsD2.filter(p => bounds.getZoneForPeg(p) === targetZD2);
                             if (openInZD2.length === 0) return;
                             let pegD2 = openInZD2[Math.floor(Math.random() * openInZD2.length)];
                             openPegsD2 = openPegsD2.filter(p => p !== pegD2);
-
-                            if (targetZD2 === zD1) {
-                                drawNotes.push({
-                                    anglerId: m.id,
-                                    day: 2,
-                                    reason: `Day 2 Peg ${pegD2} (${targetZD2}): Repeated ${targetZD2} Zone (different peg) so no two teammates fish the same zone on Day 2.`
-                                });
-                            }
 
                             day2Draw.push({ anglerId: m.id, zone: targetZD2, peg: String(pegD2) });
                         }
@@ -1567,60 +1586,10 @@
             if (teamAnglers.some(m => !day1Draw.some(d => d.anglerId === m.id))) return null;
             if (appState.config.duration === 2 && teamAnglers.some(m => !day2Draw.some(d => d.anglerId === m.id))) return null;
 
-            // 2B. Intra-team optimizer: swap Day 1 or Day 2 pegs between non-mobility teammates
-            // so no non-mobility team member repeats the same zone on both days when a valid swap exists
-            if (appState.config.duration === 2) {
-                appState.teams.forEach(team => {
-                    const nonMobMembers = appState.anglers.filter(a => a.teamId === team.id && !a.mobility);
-                    nonMobMembers.forEach(m => {
-                        const d1Entry = day1Draw.find(d => d.anglerId === m.id);
-                        const d2Entry = day2Draw.find(d => d.anglerId === m.id);
-                        if (!d1Entry || !d2Entry || d1Entry.zone !== d2Entry.zone) return;
-
-                        // Try swapping Day 1 peg with another non-mobility teammate where both end up with 2 distinct zones
-                        let partner = nonMobMembers.find(other => {
-                            if (other.id === m.id) return false;
-                            const oD1 = day1Draw.find(d => d.anglerId === other.id);
-                            const oD2 = day2Draw.find(d => d.anglerId === other.id);
-                            return oD1 && oD2 && oD1.zone !== d2Entry.zone && d1Entry.zone !== oD2.zone;
-                        });
-
-                        if (partner) {
-                            const oD1 = day1Draw.find(d => d.anglerId === partner.id);
-                            const tempZone = d1Entry.zone;
-                            const tempPeg = d1Entry.peg;
-                            d1Entry.zone = oD1.zone;
-                            d1Entry.peg = oD1.peg;
-                            oD1.zone = tempZone;
-                            oD1.peg = tempPeg;
-                            drawNotes = drawNotes.filter(n => n.anglerId !== m.id && n.anglerId !== partner.id);
-                            return;
-                        }
-
-                        // Otherwise try swapping Day 2 peg with a non-mobility teammate
-                        partner = nonMobMembers.find(other => {
-                            if (other.id === m.id) return false;
-                            const oD1 = day1Draw.find(d => d.anglerId === other.id);
-                            const oD2 = day2Draw.find(d => d.anglerId === other.id);
-                            return oD1 && oD2 && d1Entry.zone !== oD2.zone && oD1.zone !== d2Entry.zone;
-                        });
-
-                        if (partner) {
-                            const oD2 = day2Draw.find(d => d.anglerId === partner.id);
-                            const tempZone = d2Entry.zone;
-                            const tempPeg = d2Entry.peg;
-                            d2Entry.zone = oD2.zone;
-                            d2Entry.peg = oD2.peg;
-                            oD2.zone = tempZone;
-                            oD2.peg = tempPeg;
-                            drawNotes = drawNotes.filter(n => n.anglerId !== m.id && n.anglerId !== partner.id);
-                        }
-                    });
-                });
-            }
-
-            // 3. Place remaining solo anglers into remaining open zone slots
-            const unassignedSolos = appState.anglers.filter(a => !day1Draw.some(d => d.anglerId === a.id));
+            // TIER 3: Place remaining Solo Anglers LAST into balanced zone capacities.
+            // Prefer opposite half (Red/Yellow <-> Green/Blue); if peg math forces a same-half exception,
+            // ONLY solo anglers absorb it.
+            const unassignedSolos = appState.anglers.filter(a => !day1Draw.some(d => d.anglerId === a.id)).sort(() => Math.random() - 0.5);
             for (let solo of unassignedSolos) {
                 let validPegsD1 = openPegsD1.filter(p => {
                     let z = bounds.getZoneForPeg(p);
@@ -1636,14 +1605,27 @@
                 day1Draw.push({ anglerId: solo.id, zone: zD1, peg: String(pD1) });
 
                 if (appState.config.duration === 2) {
+                    let oppositeZones = getOppositeHalfZones(zD1);
+
+                    // 1st choice: Opposite half (Red/Yellow <-> Green/Blue)
                     let validPegsD2 = openPegsD2.filter(p => {
                         let z = bounds.getZoneForPeg(p);
                         let currentInZone = day2Draw.filter(d => d.zone === z).length;
                         let maxTarget = (z === 'Red' ? bounds.sizeRed : z === 'Yellow' ? bounds.sizeYellow : z === 'Green' ? bounds.sizeGreen : bounds.sizeBlue);
-                        return currentInZone < maxTarget && z !== zD1;
+                        return currentInZone < maxTarget && oppositeZones.includes(z);
                     });
 
-                    // Allow repeating zD1 on a different peg if that zone is the only one with remaining capacity
+                    // 2nd choice (Solo fallback only): Different zone in same half
+                    if (validPegsD2.length === 0) {
+                        validPegsD2 = openPegsD2.filter(p => {
+                            let z = bounds.getZoneForPeg(p);
+                            let currentInZone = day2Draw.filter(d => d.zone === z).length;
+                            let maxTarget = (z === 'Red' ? bounds.sizeRed : z === 'Yellow' ? bounds.sizeYellow : z === 'Green' ? bounds.sizeGreen : bounds.sizeBlue);
+                            return currentInZone < maxTarget && z !== zD1;
+                        });
+                    }
+
+                    // 3rd choice (Solo fallback only): Same zone on a different peg if forced by odd field count
                     if (validPegsD2.length === 0) {
                         validPegsD2 = openPegsD2.filter(p => {
                             let z = bounds.getZoneForPeg(p);
@@ -1658,31 +1640,31 @@
                     openPegsD2 = openPegsD2.filter(p => p !== pD2);
                     let zD2 = bounds.getZoneForPeg(pD2);
 
-                    if (zD2 === zD1) {
+                    if (!isOppositeHalfPair(zD1, zD2)) {
                         drawNotes.push({
                             anglerId: solo.id,
                             day: 2,
-                            reason: `Day 2 Peg ${pD2} (${zD2}): Repeated ${zD2} Zone (different peg) because ${N} anglers leaves 1 extra peg in ${zD2} Zone after all 4-person teams are placed.`
+                            reason: `Day 2 Peg ${pD2} (${zD2}): Solo fallback (${zD1} -> ${zD2}) applied so all Teams and [A] Mobility anglers kept strict opposite-half rotations.`
                         });
                     }
 
-                   day2Draw.push({ anglerId: solo.id, zone: zD2, peg: String(pD2) });
+                    day2Draw.push({ anglerId: solo.id, zone: zD2, peg: String(pD2) });
                 }
             }
 
-            // 3B. Solo optimizer: swap Day 2 pegs between non-mobility solos if doing so prevents repeating a zone
+            // 3B. Solo optimizer: swap Day 2 pegs between non-mobility solos if doing so achieves opposite-half rotation for both
             if (appState.config.duration === 2) {
                 const nonMobSolos = appState.anglers.filter(a => a.teamId === null && !a.mobility);
                 nonMobSolos.forEach(s => {
                     const d1Entry = day1Draw.find(d => d.anglerId === s.id);
                     const d2Entry = day2Draw.find(d => d.anglerId === s.id);
-                    if (!d1Entry || !d2Entry || d1Entry.zone !== d2Entry.zone) return;
+                    if (!d1Entry || !d2Entry || isOppositeHalfPair(d1Entry.zone, d2Entry.zone)) return;
 
                     const partner = nonMobSolos.find(other => {
                         if (other.id === s.id) return false;
                         const oD1 = day1Draw.find(d => d.anglerId === other.id);
                         const oD2 = day2Draw.find(d => d.anglerId === other.id);
-                        return oD1 && oD2 && d1Entry.zone !== oD2.zone && oD1.zone !== d2Entry.zone;
+                        return oD1 && oD2 && isOppositeHalfPair(d1Entry.zone, oD2.zone) && isOppositeHalfPair(oD1.zone, d2Entry.zone);
                     });
 
                     if (partner) {
@@ -1713,6 +1695,7 @@
             const N = appState.anglers.length;
             const bounds = getZoneBoundsForN(N > 0 ? N : 28);
 
+            // 1. Check balanced zone sizes across both days
             [1, 2].forEach(day => {
                 if (day === 2 && appState.config.duration === 1) return;
                 const list = day === 1 ? drawObj.day1 : drawObj.day2;
@@ -1727,6 +1710,7 @@
                 }
             });
 
+            // 2. Check strict same-day team separation
             [1, 2].forEach(day => {
                 if (day === 2 && appState.config.duration === 1) return;
                 const list = day === 1 ? drawObj.day1 : drawObj.day2;
@@ -1742,6 +1726,18 @@
                 });
             });
 
+            // 3. Check strict opposite-half rotation (Red/Yellow <-> Green/Blue) for ALL Team anglers
+            if (appState.config.duration === 2) {
+                appState.anglers.filter(a => a.teamId !== null).forEach(m => {
+                    const d1 = drawObj.day1.find(d => d.anglerId === m.id);
+                    const d2 = drawObj.day2.find(d => d.anglerId === m.id);
+                    if (d1 && d2 && !isOppositeHalfPair(d1.zone, d2.zone)) {
+                        errors.push(`Opposite-half rule broken for team member ${m.name}: ${d1.zone} -> ${d2.zone}`);
+                    }
+                });
+            }
+
+            // 4. Check [A] mobility access pegs
             if (appState.config.mobilityRequired) {
                 const mobAnglerIds = appState.anglers.filter(a => a.mobility).map(a => a.id);
                 const allowedPegsD1 = parsePegList(appState.config.accessPegsD1);
@@ -1758,7 +1754,6 @@
 
             return { isValid: errors.length === 0, errors };
         }
-
         // ============================================================================
         // LIVE WORKSPACE RENDERING & NAVIGATION SWITCHING
         // ============================================================================
