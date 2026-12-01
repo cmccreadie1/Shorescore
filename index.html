@@ -1134,10 +1134,11 @@
             const capD2 = pegsD2.length;
             const is2Day = appState.config.duration === 2;
 
-            const bounds = getZoneBoundsForN(appState.anglers.length || 28);
-            const distinctZonesD1 = new Set(pegsD1.map(p => bounds.getZoneForPeg(p))).size;
-            const distinctZonesD2 = new Set(pegsD2.map(p => bounds.getZoneForPeg(p))).size;
-
+            const N_mob = appState.anglers.length || 28;
+            const boundsD1 = getZoneBoundsForN(N_mob, 1);
+            const boundsD2 = getZoneBoundsForN(N_mob, 2);
+            const distinctZonesD1 = new Set(pegsD1.map(p => boundsD1.getZoneForPeg(p))).size;
+            const distinctZonesD2 = new Set(pegsD2.map(p => boundsD2.getZoneForPeg(p))).size;
             let teamWarning = "";
             appState.teams.forEach(t => {
                 const teamMobCount = mobAnglers.filter(a => a.teamId === t.id).length;
@@ -1425,13 +1426,24 @@
             return null;
         }
 
-        function getZoneBoundsForN(N) {
+        function getZoneBoundsForN(N, day = 1) {
             const base = Math.floor(N / 4);
             const rem = N % 4;
-            const sizeRed = base + (rem > 0 ? 1 : 0);
-            const sizeYellow = base + (rem > 1 ? 1 : 0);
-            const sizeGreen = base + (rem > 2 ? 1 : 0);
-            const sizeBlue = base;
+
+            // Day 1 assigns remainder pegs from Red -> Yellow -> Green;
+            // Day 2 flips remainder pegs to Blue -> Green -> Yellow so both beach halves stay balanced across 2 days
+            let sizeRed, sizeYellow, sizeGreen, sizeBlue;
+            if (day === 2) {
+                sizeBlue = base + (rem > 0 ? 1 : 0);
+                sizeGreen = base + (rem > 1 ? 1 : 0);
+                sizeYellow = base + (rem > 2 ? 1 : 0);
+                sizeRed = base;
+            } else {
+                sizeRed = base + (rem > 0 ? 1 : 0);
+                sizeYellow = base + (rem > 1 ? 1 : 0);
+                sizeGreen = base + (rem > 2 ? 1 : 0);
+                sizeBlue = base;
+            }
 
             const redEnd = sizeRed;
             const yellowEnd = redEnd + sizeYellow;
@@ -1463,7 +1475,8 @@
 
         function generateSingleDrawAttempt() {
             const N = appState.anglers.length;
-            const bounds = getZoneBoundsForN(N > 0 ? N : 28);
+            const boundsD1 = getZoneBoundsForN(N > 0 ? N : 28, 1);
+            const boundsD2 = getZoneBoundsForN(N > 0 ? N : 28, 2);
 
             let openPegsD1 = Array.from({length: N}, (_, i) => i + 1);
             let openPegsD2 = Array.from({length: N}, (_, i) => i + 1);
@@ -1483,11 +1496,11 @@
                 if (day1Draw.some(d => d.anglerId === a.id)) continue;
 
                 let d1TeamLockedZones = day1Draw.filter(d => teamHasMember(a.teamId, d.anglerId)).map(d => d.zone);
-                let validD1Pegs = reqPegsD1.filter(p => openPegsD1.includes(p) && !d1TeamLockedZones.includes(bounds.getZoneForPeg(p)));
+                let validD1Pegs = reqPegsD1.filter(p => openPegsD1.includes(p) && !d1TeamLockedZones.includes(boundsD1.getZoneForPeg(p)));
                 if (validD1Pegs.length === 0) return null; // Retry Monte Carlo attempt
 
                 let p1 = validD1Pegs[Math.floor(Math.random() * validD1Pegs.length)];
-                let z1 = bounds.getZoneForPeg(p1);
+                let z1 = boundsD1.getZoneForPeg(p1);
 
                 day1Draw.push({ anglerId: a.id, zone: z1, peg: String(p1) });
                 openPegsD1 = openPegsD1.filter(p => p !== p1);
@@ -1498,7 +1511,7 @@
 
                     // Strictly require opposite half (Red/Yellow <-> Green/Blue) and no teammate collision
                     let validD2Pegs = reqPegsD2.filter(p => {
-                        let z2Candidate = bounds.getZoneForPeg(p);
+                        let z2Candidate = boundsD2.getZoneForPeg(p);
                         return openPegsD2.includes(p) &&
                                !d2TeamLockedZones.includes(z2Candidate) &&
                                oppositeZones.includes(z2Candidate);
@@ -1507,7 +1520,7 @@
                     // Only if this angler is a SOLO [A] angler and no opposite-half access peg exists, allow same-half fallback
                     if (validD2Pegs.length === 0 && a.teamId === null) {
                         validD2Pegs = reqPegsD2.filter(p => {
-                            let z2Candidate = bounds.getZoneForPeg(p);
+                            let z2Candidate = boundsD2.getZoneForPeg(p);
                             return openPegsD2.includes(p) &&
                                    z2Candidate !== z1 &&
                                    String(p) !== String(p1);
@@ -1520,7 +1533,7 @@
                     if (validD2Pegs.length === 0) return null; // Retry Monte Carlo attempt
 
                     let p2 = validD2Pegs[Math.floor(Math.random() * validD2Pegs.length)];
-                    let z2 = bounds.getZoneForPeg(p2);
+                    let z2 = boundsD2.getZoneForPeg(p2);
 
                     if (!isOppositeHalfPair(z1, z2)) {
                         drawNotes.push({
@@ -1555,7 +1568,7 @@
                         let zD1 = availZonesD1[mIdx];
                         if (!zD1) return;
 
-                        let openInZD1 = openPegsD1.filter(p => bounds.getZoneForPeg(p) === zD1);
+                        let openInZD1 = openPegsD1.filter(p => boundsD1.getZoneForPeg(p) === zD1);
                         if (openInZD1.length === 0) return;
                         let pegD1 = openInZD1[Math.floor(Math.random() * openInZD1.length)];
                         openPegsD1 = openPegsD1.filter(p => p !== pegD1);
@@ -1570,7 +1583,7 @@
                             let targetZD2 = validOppositeD2[0];
                             if (!targetZD2) return;
 
-                            let openInZD2 = openPegsD2.filter(p => bounds.getZoneForPeg(p) === targetZD2);
+                            let openInZD2 = openPegsD2.filter(p => boundsD2.getZoneForPeg(p) === targetZD2);
                             if (openInZD2.length === 0) return;
                             let pegD2 = openInZD2[Math.floor(Math.random() * openInZD2.length)];
                             openPegsD2 = openPegsD2.filter(p => p !== pegD2);
@@ -1592,16 +1605,16 @@
             const unassignedSolos = appState.anglers.filter(a => !day1Draw.some(d => d.anglerId === a.id)).sort(() => Math.random() - 0.5);
             for (let solo of unassignedSolos) {
                 let validPegsD1 = openPegsD1.filter(p => {
-                    let z = bounds.getZoneForPeg(p);
+                    let z = boundsD1.getZoneForPeg(p);
                     let currentInZone = day1Draw.filter(d => d.zone === z).length;
-                    let maxTarget = (z === 'Red' ? bounds.sizeRed : z === 'Yellow' ? bounds.sizeYellow : z === 'Green' ? bounds.sizeGreen : bounds.sizeBlue);
+                    let maxTarget = (z === 'Red' ? boundsD1.sizeRed : z === 'Yellow' ? boundsD1.sizeYellow : z === 'Green' ? boundsD1.sizeGreen : boundsD1.sizeBlue);
                     return currentInZone < maxTarget;
                 });
 
                 if (validPegsD1.length === 0) return null;
                 let pD1 = validPegsD1[Math.floor(Math.random() * validPegsD1.length)];
                 openPegsD1 = openPegsD1.filter(p => p !== pD1);
-                let zD1 = bounds.getZoneForPeg(pD1);
+                let zD1 = boundsD1.getZoneForPeg(pD1);
                 day1Draw.push({ anglerId: solo.id, zone: zD1, peg: String(pD1) });
 
                 if (appState.config.duration === 2) {
@@ -1609,18 +1622,18 @@
 
                     // 1st choice: Opposite half (Red/Yellow <-> Green/Blue)
                     let validPegsD2 = openPegsD2.filter(p => {
-                        let z = bounds.getZoneForPeg(p);
+                        let z = boundsD2.getZoneForPeg(p);
                         let currentInZone = day2Draw.filter(d => d.zone === z).length;
-                        let maxTarget = (z === 'Red' ? bounds.sizeRed : z === 'Yellow' ? bounds.sizeYellow : z === 'Green' ? bounds.sizeGreen : bounds.sizeBlue);
+                        let maxTarget = (z === 'Red' ? boundsD2.sizeRed : z === 'Yellow' ? boundsD2.sizeYellow : z === 'Green' ? boundsD2.sizeGreen : boundsD2.sizeBlue);
                         return currentInZone < maxTarget && oppositeZones.includes(z);
                     });
 
                     // 2nd choice (Solo fallback only): Different zone in same half
                     if (validPegsD2.length === 0) {
                         validPegsD2 = openPegsD2.filter(p => {
-                            let z = bounds.getZoneForPeg(p);
+                            let z = boundsD2.getZoneForPeg(p);
                             let currentInZone = day2Draw.filter(d => d.zone === z).length;
-                            let maxTarget = (z === 'Red' ? bounds.sizeRed : z === 'Yellow' ? bounds.sizeYellow : z === 'Green' ? bounds.sizeGreen : bounds.sizeBlue);
+                            let maxTarget = (z === 'Red' ? boundsD2.sizeRed : z === 'Yellow' ? boundsD2.sizeYellow : z === 'Green' ? boundsD2.sizeGreen : boundsD2.sizeBlue);
                             return currentInZone < maxTarget && z !== zD1;
                         });
                     }
@@ -1628,9 +1641,9 @@
                     // 3rd choice (Solo fallback only): Same zone on a different peg if forced by odd field count
                     if (validPegsD2.length === 0) {
                         validPegsD2 = openPegsD2.filter(p => {
-                            let z = bounds.getZoneForPeg(p);
+                            let z = boundsD2.getZoneForPeg(p);
                             let currentInZone = day2Draw.filter(d => d.zone === z).length;
-                            let maxTarget = (z === 'Red' ? bounds.sizeRed : z === 'Yellow' ? bounds.sizeYellow : z === 'Green' ? bounds.sizeGreen : bounds.sizeBlue);
+                            let maxTarget = (z === 'Red' ? boundsD2.sizeRed : z === 'Yellow' ? boundsD2.sizeYellow : z === 'Green' ? boundsD2.sizeGreen : boundsD2.sizeBlue);
                             return currentInZone < maxTarget && String(p) !== String(pD1);
                         });
                     }
@@ -1638,7 +1651,7 @@
                     if (validPegsD2.length === 0) return null;
                     let pD2 = validPegsD2[Math.floor(Math.random() * validPegsD2.length)];
                     openPegsD2 = openPegsD2.filter(p => p !== pD2);
-                    let zD2 = bounds.getZoneForPeg(pD2);
+                    let zD2 = boundsD2.getZoneForPeg(pD2);
 
                     if (!isOppositeHalfPair(zD1, zD2)) {
                         drawNotes.push({
@@ -1693,11 +1706,11 @@
             let errors = [];
             
             const N = appState.anglers.length;
-            const bounds = getZoneBoundsForN(N > 0 ? N : 28);
 
             // 1. Check balanced zone sizes across both days
             [1, 2].forEach(day => {
                 if (day === 2 && appState.config.duration === 1) return;
+                const bounds = getZoneBoundsForN(N > 0 ? N : 28, day);
                 const list = day === 1 ? drawObj.day1 : drawObj.day2;
 
                 const countRed = list.filter(d => d.zone === 'Red').length;
@@ -2192,7 +2205,7 @@
         }
 
         function getNextZoneSuffixPeg(zone, day) {
-            const bounds = getZoneBoundsForN(appState.anglers.length || 16);
+            const bounds = getZoneBoundsForN(appState.anglers.length || 16, day);
             let targetBasePeg = bounds.redEnd;
             if (zone === 'Yellow') targetBasePeg = bounds.yellowEnd;
             if (zone === 'Green') targetBasePeg = bounds.greenEnd;
